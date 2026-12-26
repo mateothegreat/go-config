@@ -56,15 +56,15 @@ func TestConfig(t *testing.T) {
 		log.Fatalf("Failed to load configuration: %v", err)
 	}
 
-	assert.NoError(t, err)
-	assert.Equal(t, cfg.Name, "go-validate-demo")
-	assert.Equal(t, cfg.Environment, "dev")
-	assert.Equal(t, cfg.Version, "v1.0.0")
+	assert.NoError(t, err, "config loading should succeed")
+	assert.Equal(t, "go-validate-demo", cfg.Name)
+	assert.Equal(t, "dev", cfg.Environment)
+	assert.Equal(t, "v1.0.0", cfg.Version)
 	assert.NotNil(t, cfg.Sub, "pointer struct should not be nil")
-	assert.Equal(t, cfg.Sub.Foo, "test-value")
-	assert.Equal(t, cfg.Redis.Host, "localhost")
-	assert.Equal(t, cfg.Redis.Port, 6379)
-	assert.Equal(t, cfg.Redis.Username, "default")
+	assert.Equal(t, "test-value", cfg.Sub.Foo)
+	assert.Equal(t, "localhost", cfg.Redis.Host)
+	assert.Equal(t, 6379, cfg.Redis.Port)
+	assert.Equal(t, "default", cfg.Redis.Username)
 	litter.Dump(cfg)
 }
 

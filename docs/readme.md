@@ -67,6 +67,76 @@ type Config struct {
 }
 ```
 
+### Layered Loading
+
+The root package loads `.env.<environment>.yaml` files into your own struct types, applies
+environment variable overrides, and reports every required property that is still empty by its YAML
+path. It depends only on `cleanenv` and `yaml.v3`, not on the plugin system below.
+
+```go
+import goconfig "github.com/mateothegreat/go-config"
+
+// BaseConfig holds the properties every service in a project shares.
+type BaseConfig struct {
+ API struct {
+  BaseURL string `yaml:"baseUrl" env:"BASE_URL"`
+  Token   string `yaml:"token" env:"TOKEN" required:"false"`
+ } `yaml:"api" env-prefix:"API_"`
+}
+
+// ServiceConfig embeds the base and adds what one service owns.
+type ServiceConfig struct {
+ BaseConfig `yaml:",inline"`
+ Foo        struct {
+  Bar string `yaml:"bar" env:"BAR"`
+ } `yaml:"foo" env-prefix:"FOO_"`
+}
+
+func main() {
+  cfg, err := goconfig.LoadWithBase[BaseConfig, ServiceConfig]("local")
+
+  var invalid *goconfig.ValidationError
+  if errors.As(err, &invalid) {
+    log.Fatalf("set these in one of %v: %v", invalid.Sources, invalid.Fields)
+  }
+  if err != nil {
+    log.Fatal(err)
+  }
+
+  fmt.Println(cfg.API.BaseURL, cfg.Foo.Bar)
+}
+```
+
+Sources are applied from weakest to strongest:
+
+1. `.env.<environment>.base.yaml`, decoded into the base type (`LoadWithBase` only).
+2. `.env.<environment>.yaml`, decoded into your config type and over the base type, so it wins
+   property by property, including when it sets `false` or `""`.
+3. Environment variables, matched through the `env` and `env-prefix` tags.
+
+Files are searched in `.`, `..`, and `../..`. Every property is required unless it, or an enclosing
+section, is tagged `required:"false"`.
+
+| Function | Purpose |
+| --- | --- |
+| `Load[T](env, opts...)` | Service file plus environment variables, no base file. |
+| `LoadWithBase[B, T](env, opts...)` | Base file, service file, and environment variables, merged into `T`. |
+| `MissingProperties(v)` | The YAML paths of the required properties that are empty in any struct. |
+| `WithSearchPaths(paths...)` | Replace the directories that are searched. |
+| `WithFilePattern(pattern)` | Rename the service file, for example `config.{env}.yaml`. |
+| `WithBaseFilePattern(pattern)` | Rename the base file. |
+
+A file that exists but cannot be decoded returns a `*ParseError` naming the file. Required
+properties that are empty return a `*ValidationError` with the paths in `Fields`.
+
+A project usually wraps the call once, so its services only name their own type:
+
+```go
+func GetConfig[T any](env string) (*T, error) {
+  return goconfig.LoadWithBase[BaseConfig, T](env)
+}
+```
+
 ### Loader API (Advanced Usage)
 
 ```go
