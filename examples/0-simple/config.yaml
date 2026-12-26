@@ -1,4 +1,4 @@
-name: "go-validate-demo"
+# name: "go-validate-demo"
 environment: dev
 version: "v1.0.0"
 sub:
