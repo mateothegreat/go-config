@@ -169,12 +169,16 @@ monitoring:
 //   - name: The name of the file to delete.
 func deleteConfig(t *testing.T, dir, name string) {
 	t.Helper()
-	require.NoError(t, os.Remove(filepath.Join(dir, name)))
+	path := filepath.Join(dir, name)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
 }
 
 func TestLoad(t *testing.T) {
 	workspace(t)
 	writeConfig(t, ".", "config.yaml", completeBase())
+	t.Cleanup(func() { deleteConfig(t, ".", "config.yaml") })
 
 	cfg, err := Load[sharedConfig]("config.yaml")
 	require.NoError(t, err)
@@ -272,7 +276,9 @@ func TestLayerReportsEnvironmentFailures(t *testing.T) {
 func TestLayerAppliesFilesInOrder(t *testing.T) {
 	dir := workspace(t)
 	writeConfig(t, dir, "first.yaml", "api:\n  token: first\n  baseUrl: first\n")
+	t.Cleanup(func() { deleteConfig(t, dir, "first.yaml") })
 	writeConfig(t, dir, "second.yaml", "api:\n  token: second\n")
+	t.Cleanup(func() { deleteConfig(t, dir, "second.yaml") })
 
 	target := &sharedConfig{}
 	sources, err := layer(target, "first.yaml", "", "second.yaml")
