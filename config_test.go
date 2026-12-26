@@ -176,7 +176,7 @@ func TestLoad(t *testing.T) {
 	workspace(t)
 	writeConfig(t, ".", "config.yaml", completeBase())
 
-	cfg, err := Load[sharedConfig]("config.yaml", WithFilePattern("config.yaml"))
+	cfg, err := Load[sharedConfig]("config.yaml")
 	require.NoError(t, err)
 
 	assert.Equal(t, "test", cfg.Environment.Name)
@@ -236,8 +236,8 @@ func TestLoadWithBaseReportsMissingPropertiesWithoutAnyFile(t *testing.T) {
 func TestDefaultFilePatterns(t *testing.T) {
 	lookup := newSettings(nil)
 
-	// Verify default pattern
-	assert.Equal(t, ".env.{env}.yaml", lookup.filePattern)
+	// Verify default patterns
+	assert.Equal(t, "config.yaml", lookup.filePattern)
 }
 
 // TestLayerReportsEnvironmentFailures covers the environment variable stage of a layered read,

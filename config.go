@@ -89,11 +89,11 @@ const (
 	// EnvPlaceholder is the token in a file pattern that is replaced with the environment name.
 	EnvPlaceholder = "{env}"
 
-	// DefaultFilePattern names the service file for an environment.
-	DefaultFilePattern = ".env." + EnvPlaceholder + ".yaml"
+	// DefaultFilePattern names the service config file.
+	DefaultFilePattern = "config.yaml"
 
-	// DefaultBaseFilePattern names the shared base file for an environment.
-	DefaultBaseFilePattern = ".env." + EnvPlaceholder + ".base.yaml"
+	// DefaultBaseFilePattern names the shared base config file.
+	DefaultBaseFilePattern = "base.yaml"
 )
 
 // EnvSource labels environment variables in ParseError.Source and ValidationError.Sources. It is
