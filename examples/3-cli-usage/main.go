@@ -9,9 +9,8 @@ import (
 	"github.com/mateothegreat/go-config/errors"
 	"github.com/mateothegreat/go-config/plugins"
 	"github.com/mateothegreat/go-config/plugins/sources"
-	"github.com/mateothegreat/go-validation"
 	"github.com/mateothegreat/go-validation/validators"
-)
+)x
 
 func main() {
 	fmt.Println("🔧 CLI Usage Example - Unified Architecture")
@@ -84,16 +83,16 @@ func main() {
 	fmt.Println("🔍 Testing validation strategies...")
 
 	// Check server config validation
-	if validators.(&config2.Server) {
+	if validators.HasGeneratedValidator(&config2.Server) {
 		fmt.Println("✅ ServerConfig: Using generated validation")
-		if err := validation.ValidateWithGenerated(&config2.Server); err != nil {
+		if err := validators.Validate(&config2.Server); err != nil {
 			fmt.Printf("❌ Server validation failed: %v\n", err)
 		} else {
 			fmt.Println("✅ Server validation passed")
 		}
 	} else {
 		fmt.Println("ℹ️  ServerConfig: Using reflection-based validation")
-		validator := validation.NewValidator()
+		validator := validators.NewValidator()
 		if err := validator.Validate(&config2.Server); err != nil {
 			fmt.Printf("❌ Server validation failed: %v\n", err)
 		} else {
@@ -102,16 +101,16 @@ func main() {
 	}
 
 	// Check database config validation
-	if validation.HasGeneratedValidator(&config2.Database) {
+	if validators.HasGeneratedValidator(&config2.Database) {
 		fmt.Println("✅ DatabaseConfig: Using generated validation")
-		if err := validation.ValidateWithGenerated(&config2.Database); err != nil {
+		if err := validators.Validate(&config2.Database); err != nil {
 			fmt.Printf("❌ Database validation failed: %v\n", err)
 		} else {
 			fmt.Println("✅ Database validation passed")
 		}
 	} else {
 		fmt.Println("ℹ️  DatabaseConfig: Using reflection-based validation")
-		validator := validation.NewValidator()
+		validator := validators.NewValidator()
 		if err := validator.Validate(&config2.Database); err != nil {
 			fmt.Printf("❌ Database validation failed: %v\n", err)
 		} else {
@@ -120,16 +119,16 @@ func main() {
 	}
 
 	// Check API config validation
-	if validation.HasGeneratedValidator(&config2.API) {
+	if validators.HasGeneratedValidator(&config2.API) {
 		fmt.Println("✅ APIConfig: Using generated validation")
-		if err := validation.ValidateWithGenerated(&config2.API); err != nil {
+		if err := validators.Validate(&config2.API); err != nil {
 			fmt.Printf("❌ API validation failed: %v\n", err)
 		} else {
 			fmt.Println("✅ API validation passed")
 		}
 	} else {
 		fmt.Println("ℹ️  APIConfig: Using reflection-based validation")
-		validator := validation.NewValidator()
+		validator := validators.NewValidator()
 		if err := validator.Validate(&config2.API); err != nil {
 			fmt.Printf("❌ API validation failed: %v\n", err)
 		} else {
@@ -171,7 +170,7 @@ func handleValidationError(err error) {
 	}
 
 	// Check if it's validation errors
-	if validationErrs, ok := validation.AsValidationErrors(err); ok {
+	if validationErrs, ok := validators.AsValidationErrors(err); ok {
 		fmt.Println("Validation errors found:")
 		for _, validationErr := range validationErrs.Errors() {
 			fmt.Printf("  - %s\n", validationErr.Error())
