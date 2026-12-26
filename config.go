@@ -84,11 +84,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// EnvPlaceholder is the token in a file pattern that is replaced with the environment name.
-const EnvPlaceholder = "{env}"
-
 // Default file patterns, used unless WithFilePattern or WithBaseFilePattern says otherwise.
 const (
+	// EnvPlaceholder is the token in a file pattern that is replaced with the environment name.
+	EnvPlaceholder = "{env}"
+
 	// DefaultFilePattern names the service file for an environment.
 	DefaultFilePattern = ".env." + EnvPlaceholder + ".yaml"
 
@@ -185,7 +185,7 @@ func Load[T any](path string, opts ...Option) (*T, error) {
 
 	cfg := new(T)
 
-	sources, err := layer(cfg, lookup.find(lookup.filePattern, path))
+	sources, err := layer(cfg, lookup.find(path))
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func Load[T any](path string, opts ...Option) (*T, error) {
 func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 	lookup := newSettings(opts)
 
-	cfgPath := lookup.find(lookup.filePattern, path)
+	cfgPath := lookup.find(path)
 
 	base := new(B)
 	cfg := new(T)
@@ -283,16 +283,14 @@ func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 // find resolves a file pattern for an environment and returns the first existing path, searching
 // the configured directories in order. It returns an empty string when the file does not exist
 // anywhere.
-func (s settings) find(pattern, filename string) string {
-	name := strings.ReplaceAll(pattern, EnvPlaceholder, filename)
-
+func (s settings) find(filename string) string {
 	for _, dir := range s.searchPaths {
-		path := filepath.Join(dir, name)
+		path := filepath.Join(dir, filename)
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
+		return ""
 	}
-
 	return ""
 }
 

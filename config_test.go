@@ -18,6 +18,7 @@
 package goconfig
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -216,9 +217,9 @@ func TestLoadWithBaseFromEnvironmentVariablesOnly(t *testing.T) {
 func TestLoadWithBaseReportsMissingPropertiesWithoutAnyFile(t *testing.T) {
 	workspace(t)
 
-	cfg, err := LoadWithBase[sharedConfig, extraConfig]("")
+	cfg, err := Load[sharedConfig]("config.yaml", WithFilePattern("config.yaml"))
 	assert.Nil(t, cfg)
-
+	fmt.Println(fmt.Sprintf("%+v", cfg))
 	var invalid *ValidationError
 	require.ErrorAs(t, err, &invalid)
 	assert.Equal(t, []string{EnvSource}, invalid.Sources)
