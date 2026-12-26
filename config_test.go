@@ -160,6 +160,23 @@ monitoring:
 `
 }
 
+func TestLoad(t *testing.T) {
+	workspace(t)
+	writeConfig(t, ".", ".env.test.yaml", completeBase())
+
+	cfg, err := Load[sharedConfig]("test")
+	require.NoError(t, err)
+
+	assert.Equal(t, "test", cfg.Environment.Name)
+	assert.Equal(t, "base-token", cfg.API.Token)
+	assert.Equal(t, "postgres://localhost:5432/app", cfg.Database.URI)
+	assert.Equal(t, "http://localhost:9200", cfg.Search.URL)
+	assert.Equal(t, "elastic", cfg.Search.Username)
+	assert.Equal(t, "base-password", cfg.Search.Password)
+	assert.True(t, cfg.Monitoring.Enabled)
+	assert.Equal(t, "127.0.0.1:4317", cfg.Monitoring.Tracing.Collector)
+}
+
 // TestLoadWithBaseParsesValuesFromBothFiles checks the happy path end to end: shared properties
 // come from the base file, service properties come from the service file, and the service file wins
 // when both define the same property.
@@ -200,8 +217,6 @@ func TestLoadWithBaseReportsMissingPropertiesWithoutAnyFile(t *testing.T) {
 		"monitoring.enabled",
 	}, invalid.Fields)
 }
-
-
 
 // TestDefaultFilePatterns checks the default file pattern format.
 func TestDefaultFilePatterns(t *testing.T) {
