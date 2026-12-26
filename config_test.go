@@ -160,11 +160,22 @@ monitoring:
 `
 }
 
+// deleteConfig deletes a file from the workspace.
+//
+// Arguments:
+//   - t: The testing.T instance.
+//   - dir: The directory to delete the file from.
+//   - name: The name of the file to delete.
+func deleteConfig(t *testing.T, dir, name string) {
+	t.Helper()
+	require.NoError(t, os.Remove(filepath.Join(dir, name)))
+}
+
 func TestLoad(t *testing.T) {
 	workspace(t)
-	writeConfig(t, ".", ".env.test.yaml", completeBase())
+	writeConfig(t, ".", "config.yaml", completeBase())
 
-	cfg, err := Load[sharedConfig]("test")
+	cfg, err := Load[sharedConfig]("config.yaml", WithFilePattern("config.yaml"))
 	require.NoError(t, err)
 
 	assert.Equal(t, "test", cfg.Environment.Name)
@@ -175,6 +186,8 @@ func TestLoad(t *testing.T) {
 	assert.Equal(t, "base-password", cfg.Search.Password)
 	assert.True(t, cfg.Monitoring.Enabled)
 	assert.Equal(t, "127.0.0.1:4317", cfg.Monitoring.Tracing.Collector)
+
+	deleteConfig(t, ".", "config.yaml")
 }
 
 // TestLoadWithBaseParsesValuesFromBothFiles checks the happy path end to end: shared properties
