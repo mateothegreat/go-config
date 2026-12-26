@@ -112,17 +112,15 @@ type Option func(*settings)
 
 // settings holds the resolved file lookup rules for a single load.
 type settings struct {
-	searchPaths     []string
-	filePattern     string
-	baseFilePattern string
+	searchPaths []string
+	filePattern string
 }
 
 // newSettings applies opts over the package defaults.
 func newSettings(opts []Option) settings {
 	resolved := settings{
-		searchPaths:     defaultSearchPaths,
-		filePattern:     DefaultFilePattern,
-		baseFilePattern: DefaultBaseFilePattern,
+		searchPaths: defaultSearchPaths,
+		filePattern: DefaultFilePattern,
 	}
 
 	for _, opt := range opts {
@@ -159,13 +157,6 @@ func WithSearchPaths(paths ...string) Option {
 //	cfg, err := goconfig.Load[ServiceConfig]("prod", goconfig.WithFilePattern("config.{env}.yaml"))
 func WithFilePattern(pattern string) Option {
 	return func(s *settings) { s.filePattern = pattern }
-}
-
-// WithBaseFilePattern replaces the name of the shared base file read by LoadWithBase. It follows
-// the same placeholder rules as WithFilePattern, and Load ignores it because Load reads no base
-// file.
-func WithBaseFilePattern(pattern string) Option {
-	return func(s *settings) { s.baseFilePattern = pattern }
 }
 
 // Load reads, overrides, and validates the configuration for an environment and returns it as T.
@@ -259,13 +250,12 @@ func Load[T any](path string, opts ...Option) (*T, error) {
 func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 	lookup := newSettings(opts)
 
-	basePath := lookup.find(lookup.baseFilePattern, path)
 	cfgPath := lookup.find(lookup.filePattern, path)
 
 	base := new(B)
 	cfg := new(T)
 
-	baseSources, err := layer(base, basePath, cfgPath)
+	baseSources, err := layer(base, cfgPath)
 	if err != nil {
 		return nil, err
 	}
