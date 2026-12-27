@@ -6,25 +6,34 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/mateothegreat/go-config/validation"
 	"github.com/mateothegreat/go-multilog/multilog"
 	"gopkg.in/yaml.v3"
 )
 
-// consoleArgs is the live configuration of the console logger. Its Level is lowered or raised by
-// applyLogLevel once the config has been read, which is why it is kept here rather than inlined.
-var consoleArgs = &multilog.NewConsoleLoggerArgs{
-	Level:  multilog.TRACE,
-	Format: multilog.FormatText,
-}
+var (
+	// consoleMu guards consoleRegistered and all reads and writes to consoleArgs.
+	consoleMu sync.RWMutex
+
+	// consoleRegistered tracks whether the console logger has been registered with multilog.
+	consoleRegistered bool
+
+	// consoleArgs is the live configuration of the console logger. Its Level and Format are updated
+	// by Configure and ApplyLogLevel under consoleMu, which is why it is kept here rather than inlined.
+	consoleArgs = &multilog.NewConsoleLoggerArgs{
+		Level:  multilog.TRACE,
+		Format: multilog.FormatText,
+	}
+)
 
 // Logging holds the logging settings read from the `logging` section of a config file or from the
-// LOG_LEVEL environment variable. Embed or nest it in your config type to have the level applied
-// before the rest of the configuration is loaded.
+// LOG_LEVEL and LOG_FORMAT environment variables. Embed or nest it in your config type to have the
+// level and format applied before the rest of the configuration is loaded.
 type Logging struct {
-	Level  string          `yaml:"level"  env:"LOG_LEVEL"  env-default:"info" validate:"oneof=debug|info|warn|error"`
-	Format multilog.Format `yaml:"format" env:"LOG_FORMAT" env-default:"text" validate:"oneof=text|json"`
+	Level  string          `yaml:"level"  env:"LOG_LEVEL"  env-default:"info" validate:"oneof=trace debug info warn error fatal"`
+	Format multilog.Format `yaml:"format" env:"LOG_FORMAT" env-default:"text" validate:"oneof=text json"`
 }
 
 // ParseLogLevel maps a level name to a multilog level, ignoring case. An empty name is not an
@@ -53,9 +62,73 @@ func ParseLogLevel(name string) (level multilog.LogLevel, ok bool, err error) {
 	}
 }
 
-// applyLogLevel reads only the logging section from the file at path and from the environment, then
-// sets the console logger level. A level passed with WithLogging wins over both. It runs before the
-// full config is layered so that everything logged during loading already respects the level.
+// ParseLogFormat maps a format name to a multilog format, ignoring case and surrounding whitespace.
+// An empty format is not an error: it returns ok false so the logger keeps its current format.
+func ParseLogFormat(format multilog.Format) (parsed multilog.Format, ok bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(string(format))) {
+	case "":
+		return "", false, nil
+	case "text":
+		return multilog.FormatText, true, nil
+	case "json":
+		return multilog.FormatJSON, true, nil
+	default:
+		return "", false, fmt.Errorf("unknown log format %q: want text or json", format)
+	}
+}
+
+// ensureConsoleLoggerLocked registers the console logger with multilog once and wraps its Log
+// function so reads of consoleArgs synchronize with concurrent updates.
+// Callers must hold consoleMu.Lock().
+func ensureConsoleLoggerLocked() {
+	if consoleRegistered {
+		return
+	}
+
+	cl := multilog.NewConsoleLogger(consoleArgs)
+	origLog := cl.Log
+	cl.Log = func(level multilog.LogLevel, group string, message string, v map[string]interface{}) {
+		consoleMu.RLock()
+		defer consoleMu.RUnlock()
+		origLog(level, group, message, v)
+	}
+
+	_ = multilog.RegisterLogger(multilog.LoggerConsole, cl)
+	consoleRegistered = true
+}
+
+// Configure validates cfg and applies its non-empty level and format to the console logger,
+// registering the console logger with multilog if it has not been registered yet.
+func Configure(cfg Logging) error {
+	parsedLevel, levelOK, err := ParseLogLevel(cfg.Level)
+	if err != nil {
+		return fmt.Errorf("logging.level: %w", err)
+	}
+
+	parsedFormat, formatOK, err := ParseLogFormat(cfg.Format)
+	if err != nil {
+		return fmt.Errorf("logging.format: %w", err)
+	}
+
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
+
+	ensureConsoleLoggerLocked()
+
+	if levelOK {
+		consoleArgs.Level = parsedLevel
+	}
+	if formatOK {
+		consoleArgs.Format = parsedFormat
+	}
+
+	return nil
+}
+
+// ApplyLogLevel reads only the logging section from the file at path and from the environment
+// (LOG_LEVEL, LOG_FORMAT), then applies any non-empty fields from override and updates the console
+// logger. It runs before the full config is layered so that everything logged during loading
+// already respects the configured level and format.
 func ApplyLogLevel(path string, override Logging) error {
 	var doc struct {
 		Logging Logging `yaml:"logging"`
@@ -68,20 +141,26 @@ func ApplyLogLevel(path string, override Logging) error {
 	}
 
 	level := doc.Logging.Level
-	if override.Level != "" {
+	format := doc.Logging.Format
+
+	if envLevel, ok := os.LookupEnv("LOG_LEVEL"); ok && strings.TrimSpace(envLevel) != "" {
+		level = envLevel
+	}
+	if envFormat, ok := os.LookupEnv("LOG_FORMAT"); ok && strings.TrimSpace(envFormat) != "" {
+		format = multilog.Format(envFormat)
+	}
+
+	if strings.TrimSpace(override.Level) != "" {
 		level = override.Level
 	}
-
-	parsed, ok, err := ParseLogLevel(level)
-	if err != nil {
-		return fmt.Errorf("logging.level: %w", err)
+	if strings.TrimSpace(string(override.Format)) != "" {
+		format = override.Format
 	}
 
-	if ok {
-		consoleArgs.Level = parsed
-	}
-
-	return nil
+	return Configure(Logging{
+		Level:  level,
+		Format: format,
+	})
 }
 
 // decodeYAMLFile decodes a YAML document from the file at path into target.

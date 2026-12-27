@@ -1,4 +1,4 @@
-# name: "go-validate-demo"
+name: "go-validate-demo"
 environment: dev
 version: "v1.0.0"
 sub:
@@ -7,6 +7,9 @@ redis:
   host: "localhost" # From embedded BaseConfig
   port: 6379 # From embedded BaseConfig
   default: "default" # From embedded BaseConfig
+  logging:
+    level: "info"
+    format: "text"
   username: "default" # From embedded AuthConfig
   password: "secret" # From embedded AuthConfig
   database: 0 # Direct field

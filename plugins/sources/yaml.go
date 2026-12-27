@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mateothegreat/go-multilog/multilog"
 	"gopkg.in/yaml.v3"
@@ -30,21 +31,54 @@ type YAMLSource struct {
 // YAMLFactory creates YAML source plugins
 type YAMLFactory struct{}
 
+// expandHome expands a leading "~" or "~/" to the current user's home directory.
+func expandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+
+	if p == "~" {
+		return home
+	}
+
+	return filepath.Join(home, p[2:])
+}
+
 // Create creates a new YAML plugin instance.
 //
 // When Paths and Filename are set, the first existing candidate
 // filepath.Join(dir, Filename) is used. If none exists, Create still succeeds
 // and Load returns an error listing every candidate that was searched.
 func (f *YAMLFactory) Create(opts any) (Plugin, error) {
-	o := opts.(YAMLOpts)
+	o, ok := opts.(YAMLOpts)
+	if !ok {
+		return nil, fmt.Errorf("yaml: invalid options type %T, expected sources.YAMLOpts", opts)
+	}
+
+	expandedFilename := expandHome(o.Filename)
 
 	if len(o.Paths) == 0 || o.Filename == "" {
-		return &YAMLSource{Path: o.Filename}, nil
+		return &YAMLSource{Path: expandedFilename}, nil
+	}
+
+	if filepath.IsAbs(expandedFilename) {
+		if fi, err := os.Stat(expandedFilename); err == nil && !fi.IsDir() {
+			multilog.Debug("yaml.go:YAMLFactory.Create", "found YAML file", map[string]any{
+				"path": expandedFilename,
+			})
+			return &YAMLSource{Path: expandedFilename}, nil
+		}
+		return &YAMLSource{searched: []string{expandedFilename}}, nil
 	}
 
 	src := &YAMLSource{}
 	for _, dir := range o.Paths {
-		candidate := filepath.Join(dir, o.Filename)
+		candidate := filepath.Join(expandHome(dir), expandedFilename)
 		src.searched = append(src.searched, candidate)
 		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
 			src.Path = candidate

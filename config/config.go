@@ -74,10 +74,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mateothegreat/go-config/logging"
 	"github.com/mateothegreat/go-config/util"
-	"github.com/mateothegreat/go-multilog/multilog"
 )
 
 // Default file patterns, used unless WithFilePattern or WithBaseFilePattern says otherwise.
@@ -108,20 +108,21 @@ type Option func(*ConfigSettings)
 
 // ConfigSettings holds the resolved file lookup rules for a single load.
 type ConfigSettings struct {
-	searchPaths []string
-	filePattern string
-	logging     logging.Logging
+	searchPaths        []string
+	filePattern        string
+	baseFilePattern    string
+	filePatternSet     bool
+	baseFilePatternSet bool
+	logging            logging.Logging
 }
 
 // NewSettings applies opts over the package defaults.
 func NewSettings(opts []Option) ConfigSettings {
 	resolved := ConfigSettings{
-		searchPaths: defaultSearchPaths,
-		filePattern: DefaultFilePattern,
-		logging: logging.Logging{
-			Level:  "info",
-			Format: multilog.FormatText,
-		},
+		searchPaths:     append([]string(nil), defaultSearchPaths...),
+		filePattern:     DefaultFilePattern,
+		baseFilePattern: DefaultBaseFilePattern,
+		logging:         logging.Logging{},
 	}
 
 	for _, opt := range opts {
@@ -165,7 +166,38 @@ func WithLogging(logging logging.Logging) Option {
 //
 //	cfg, err := goconfig.Load[ServiceConfig]("prod", goconfig.WithFilePattern("config.{env}.yaml"))
 func WithFilePattern(pattern string) Option {
-	return func(s *ConfigSettings) { s.filePattern = pattern }
+	return func(s *ConfigSettings) {
+		s.filePattern = pattern
+		s.filePatternSet = true
+	}
+}
+
+// WithBaseFilePattern replaces the name of the shared base file used by LoadWithBase. Every
+// EnvPlaceholder in the pattern is replaced with the environment name, and a pattern without the
+// placeholder names the same file for every environment.
+//
+// Example, loading `base.prod.yaml` instead of `base.yaml`:
+//
+//	cfg, err := goconfig.LoadWithBase[BaseConfig, ServiceConfig]("prod", goconfig.WithBaseFilePattern("base.{env}.yaml"))
+func WithBaseFilePattern(pattern string) Option {
+	return func(s *ConfigSettings) {
+		s.baseFilePattern = pattern
+		s.baseFilePatternSet = true
+	}
+}
+
+func (s ConfigSettings) resolveFileName(path string) string {
+	if s.filePatternSet {
+		return strings.ReplaceAll(s.filePattern, EnvPlaceholder, path)
+	}
+	if path != "" {
+		return path
+	}
+	return s.filePattern
+}
+
+func (s ConfigSettings) resolveBaseFileName(path string) string {
+	return strings.ReplaceAll(s.baseFilePattern, EnvPlaceholder, path)
 }
 
 // Load reads, overrides, and validates the configuration for an environment and returns it as T.
@@ -192,7 +224,8 @@ func WithFilePattern(pattern string) Option {
 func Load[T any](path string, opts ...Option) (*T, error) {
 	lookup := NewSettings(opts)
 
-	cfgPath := lookup.find(path)
+	serviceFile := lookup.resolveFileName(path)
+	cfgPath := lookup.find(serviceFile)
 
 	if err := logging.ApplyLogLevel(cfgPath, lookup.logging); err != nil {
 		return nil, err
@@ -265,16 +298,31 @@ func Load[T any](path string, opts ...Option) (*T, error) {
 func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 	lookup := NewSettings(opts)
 
-	cfgPath := lookup.find(path)
+	baseFile := lookup.resolveBaseFileName(path)
+	basePath := lookup.find(baseFile)
 
-	if err := logging.ApplyLogLevel(cfgPath, lookup.logging); err != nil {
-		return nil, err
+	serviceFile := lookup.resolveFileName(path)
+	cfgPath := lookup.find(serviceFile)
+
+	if cfgPath == "" && basePath != "" {
+		if err := logging.ApplyLogLevel(basePath, lookup.logging); err != nil {
+			return nil, err
+		}
+	} else {
+		if basePath != "" && basePath != cfgPath {
+			if err := logging.ApplyLogLevel(basePath, logging.Logging{}); err != nil {
+				return nil, err
+			}
+		}
+		if err := logging.ApplyLogLevel(cfgPath, lookup.logging); err != nil {
+			return nil, err
+		}
 	}
 
 	base := new(B)
 	cfg := new(T)
 
-	baseSources, err := util.Layer(base, cfgPath)
+	baseSources, err := util.Layer(base, basePath, cfgPath)
 	if err != nil {
 		return nil, err
 	}
@@ -303,12 +351,38 @@ func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 // the configured directories in order. It returns an empty string when the file does not exist
 // anywhere.
 func (s ConfigSettings) find(filename string) string {
-	for _, dir := range s.searchPaths {
-		path := filepath.Join(dir, filename)
-		if _, err := os.Stat(path); err == nil {
-			return path
+	if filename == "" {
+		return ""
+	}
+
+	expandedFilename := expandHome(filename)
+	if filepath.IsAbs(expandedFilename) {
+		if fi, err := os.Stat(expandedFilename); err == nil && !fi.IsDir() {
+			return expandedFilename
 		}
 		return ""
 	}
+
+	for _, dir := range s.searchPaths {
+		expandedDir := expandHome(dir)
+		candidate := filepath.Join(expandedDir, filename)
+		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+			return candidate
+		}
+	}
 	return ""
+}
+
+func expandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if p == "~" {
+		return home
+	}
+	return filepath.Join(home, p[2:])
 }

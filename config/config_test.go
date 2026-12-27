@@ -18,8 +18,6 @@
 package config
 
 import (
-	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,6 +103,8 @@ var configEnvVars = []string{
 	"MONITORING_TRACING_ENABLED",
 	"MONITORING_TRACING_COLLECTOR",
 	"FOO_BAR",
+	"LOG_LEVEL",
+	"LOG_FORMAT",
 }
 
 // workspace creates an isolated directory tree, changes into its deepest directory, and clears the
@@ -126,13 +126,12 @@ func workspace(t *testing.T) string {
 		}
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		log.Fatal(err)
-	}
-	t.Chdir(cwd)
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b")
+	require.NoError(t, os.MkdirAll(deep, 0o755))
+	t.Chdir(deep)
 
-	return cwd
+	return deep
 }
 
 // writeConfig writes a YAML config file into dir, failing the test if it cannot be created.
@@ -225,7 +224,6 @@ func TestLoadWithBaseReportsMissingPropertiesWithoutAnyFile(t *testing.T) {
 
 	cfg, err := Load[sharedConfig]("config.yaml", WithFilePattern("config.yaml"))
 	assert.Nil(t, cfg)
-	fmt.Println(fmt.Sprintf("%+v", cfg))
 	var invalid *validation.ValidationError
 	require.ErrorAs(t, err, &invalid)
 	assert.Equal(t, []string{EnvSource}, invalid.Sources)
@@ -244,6 +242,140 @@ func TestDefaultFilePatterns(t *testing.T) {
 
 	// Verify default patterns
 	assert.Equal(t, "config.yaml", lookup.filePattern)
+	assert.Equal(t, "base.yaml", lookup.baseFilePattern)
+}
+
+func TestFindSearchesParentDirectories(t *testing.T) {
+	t.Run("parent directory", func(t *testing.T) {
+		deep := workspace(t)
+		parent := filepath.Dir(deep)
+		writeConfig(t, parent, "parent.yaml", completeBase())
+
+		lookup := NewSettings(nil)
+		assert.Equal(t, filepath.Join("..", "parent.yaml"), lookup.find("parent.yaml"))
+	})
+
+	t.Run("grandparent directory", func(t *testing.T) {
+		deep := workspace(t)
+		grandparent := filepath.Dir(filepath.Dir(deep))
+		writeConfig(t, grandparent, "grandparent.yaml", completeBase())
+
+		lookup := NewSettings(nil)
+		assert.Equal(t, filepath.Join("..", "..", "grandparent.yaml"), lookup.find("grandparent.yaml"))
+	})
+}
+
+func TestFindSkipsDirectoriesAndSupportsAbsolutePath(t *testing.T) {
+	deep := workspace(t)
+	parent := filepath.Dir(deep)
+
+	// Create a directory with the same name in "." so find skips it and picks the file in "..".
+	require.NoError(t, os.Mkdir(filepath.Join(deep, "app.yaml"), 0o755))
+	writeConfig(t, parent, "app.yaml", completeBase())
+
+	lookup := NewSettings(nil)
+	assert.Equal(t, filepath.Join("..", "app.yaml"), lookup.find("app.yaml"))
+
+	// Absolute file path resolves directly.
+	absDir := t.TempDir()
+	absFile := filepath.Join(absDir, "direct.yaml")
+	writeConfig(t, absDir, "direct.yaml", completeBase())
+	assert.Equal(t, absFile, lookup.find(absFile))
+
+	// Absolute directory path is rejected.
+	assert.Empty(t, lookup.find(absDir))
+
+	// Missing absolute path returns empty.
+	assert.Empty(t, lookup.find(filepath.Join(absDir, "missing.yaml")))
+}
+
+func TestFindExpandsHomeDirectory(t *testing.T) {
+	workspace(t)
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	writeConfig(t, fakeHome, "home.yaml", completeBase())
+
+	configDir := filepath.Join(fakeHome, ".config")
+	require.NoError(t, os.MkdirAll(configDir, 0o755))
+	writeConfig(t, configDir, "dotconfig.yaml", completeBase())
+
+	lookup := NewSettings(nil)
+	assert.Equal(t, filepath.Join(fakeHome, "home.yaml"), lookup.find("home.yaml"))
+	assert.Equal(t, filepath.Join(configDir, "dotconfig.yaml"), lookup.find("dotconfig.yaml"))
+	assert.Equal(t, filepath.Join(fakeHome, "home.yaml"), lookup.find("~/home.yaml"))
+}
+
+func TestWithFilePattern(t *testing.T) {
+	t.Run("substitutes env placeholder", func(t *testing.T) {
+		deep := workspace(t)
+		writeConfig(t, deep, "config.prod.yaml", completeBase())
+
+		cfg, err := Load[sharedConfig]("prod", WithFilePattern("config.{env}.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, "test", cfg.Environment.Name)
+		assert.Equal(t, "base-token", cfg.API.Token)
+	})
+
+	t.Run("uses static filename", func(t *testing.T) {
+		deep := workspace(t)
+		writeConfig(t, deep, "static.yaml", completeBase())
+
+		cfg, err := Load[sharedConfig]("ignored", WithFilePattern("static.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, "test", cfg.Environment.Name)
+		assert.Equal(t, "base-token", cfg.API.Token)
+	})
+}
+
+func TestLoadWithBaseLayersBaseAndServiceFiles(t *testing.T) {
+	t.Run("default base and service files with env override", func(t *testing.T) {
+		deep := workspace(t)
+		writeConfig(t, deep, "base.yaml", completeBase())
+		writeConfig(t, deep, "config.yaml", `api:
+  token: service-token
+foo:
+  bar: service-bar
+`)
+		t.Setenv("SEARCH_PASSWORD", "env-password")
+
+		cfg, err := LoadWithBase[sharedConfig, extraConfig]("config.yaml")
+		require.NoError(t, err)
+
+		assert.Equal(t, "test", cfg.Environment.Name, "value from base file")
+		assert.Equal(t, "http://localhost:8080", cfg.API.BaseURL, "untouched base value survives")
+		assert.Equal(t, "service-token", cfg.API.Token, "service file overrides base file")
+		assert.Equal(t, "env-password", cfg.Search.Password, "env overrides base and service files")
+		assert.Equal(t, "service-bar", cfg.Foo.Bar, "service-only field loaded")
+	})
+
+	t.Run("custom base and service file patterns", func(t *testing.T) {
+		deep := workspace(t)
+		writeConfig(t, deep, "shared.prod.yaml", completeBase())
+		writeConfig(t, deep, "service.prod.yaml", `environment:
+  name: prod-service
+foo:
+  bar: prod-bar
+`)
+		t.Setenv("FOO_BAR", "env-bar")
+
+		cfg, err := LoadWithBase[sharedConfig, extraConfig](
+			"prod",
+			WithBaseFilePattern("shared.{env}.yaml"),
+			WithFilePattern("service.{env}.yaml"),
+		)
+		require.NoError(t, err)
+
+		assert.Equal(t, "prod-service", cfg.Environment.Name)
+		assert.Equal(t, "base-token", cfg.API.Token)
+		assert.Equal(t, "env-bar", cfg.Foo.Bar)
+	})
+}
+
+func TestNewSettingsDoesNotForceDefaultLogLevel(t *testing.T) {
+	settings := NewSettings(nil)
+	assert.Empty(t, settings.logging.Level)
+	assert.Empty(t, settings.logging.Format)
 }
 
 // TestLayerReportsEnvironmentFailures covers the environment variable stage of a layered read,

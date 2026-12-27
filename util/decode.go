@@ -114,12 +114,18 @@ func Merge(cfg, base any) error {
 
 // IsEmpty reports whether the reflect.Value is a zero/empty value.
 func IsEmpty(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+
 	switch v.Kind() {
 	case reflect.String:
 		return v.Len() == 0
-	case reflect.Slice, reflect.Map, reflect.Array:
+	case reflect.Slice, reflect.Map:
 		return v.Len() == 0
-	case reflect.Ptr, reflect.Interface:
+	case reflect.Array:
+		return v.IsZero()
+	case reflect.Ptr, reflect.Interface, reflect.Chan, reflect.Func:
 		return v.IsNil()
 	case reflect.Bool:
 		return !v.Bool()
@@ -129,6 +135,8 @@ func IsEmpty(v reflect.Value) bool {
 		return v.Uint() == 0
 	case reflect.Float32, reflect.Float64:
 		return v.Float() == 0
+	case reflect.Complex64, reflect.Complex128:
+		return v.Complex() == 0
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
 			if !IsEmpty(v.Field(i)) {
@@ -141,24 +149,72 @@ func IsEmpty(v reflect.Value) bool {
 	}
 }
 
-// mergeMissing is the recursive worker behind merge. Both values must be structs, though they need
+// safeFieldByName looks up a field on struct value dst without panicking when
+// traversing an embedded nil pointer-to-struct.
+func safeFieldByName(dst reflect.Value, name string) (reflect.Value, bool) {
+	sf, ok := dst.Type().FieldByName(name)
+	if !ok {
+		return reflect.Value{}, false
+	}
+
+	v := dst
+	for _, idx := range sf.Index {
+		if v.Kind() == reflect.Ptr {
+			if v.IsNil() {
+				return reflect.Value{}, false
+			}
+			v = v.Elem()
+		}
+		v = v.Field(idx)
+	}
+
+	return v, true
+}
+
+// hasExportedFields reports whether struct type t exposes any exported fields
+// (directly or promoted through an embedded struct).
+func hasExportedFields(t reflect.Type) bool {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.PkgPath == "" {
+			return true
+		}
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && hasExportedFields(f.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeMissing is the recursive worker behind Merge. Both values must be structs, though they need
 // not be the same type: only fields that exist on both sides with an identical type are considered.
 func MergeMissing(dst, src reflect.Value) {
+	if !dst.IsValid() || !src.IsValid() || dst.Kind() != reflect.Struct || src.Kind() != reflect.Struct {
+		return
+	}
+
 	srcType := src.Type()
 	for i := 0; i < srcType.NumField(); i++ {
 		field := srcType.Field(i)
 		if field.PkgPath != "" {
+			if field.Anonymous && src.Field(i).Kind() == reflect.Struct {
+				MergeMissing(dst, src.Field(i))
+			}
 			continue
 		}
 
 		srcField := src.Field(i)
-		dstField := dst.FieldByName(field.Name)
-		if !dstField.IsValid() || !dstField.CanSet() || dstField.Type() != srcField.Type() {
+		dstField, ok := safeFieldByName(dst, field.Name)
+		if !ok || !dstField.IsValid() || !dstField.CanSet() || dstField.Type() != srcField.Type() {
 			continue
 		}
 
 		if srcField.Kind() == reflect.Struct {
-			MergeMissing(dstField, srcField)
+			if hasExportedFields(srcField.Type()) {
+				MergeMissing(dstField, srcField)
+			} else if IsEmpty(dstField) && !IsEmpty(srcField) {
+				dstField.Set(srcField)
+			}
 			continue
 		}
 

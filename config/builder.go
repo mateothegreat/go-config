@@ -106,6 +106,7 @@ type PluginBuilder struct {
 	defaults      any
 	validator     *validation.Validator
 	options       []Option
+	loggingCfg    *logging.Logging
 }
 
 // LoadWithPlugins creates a new config builder that accepts plugin constructor functions
@@ -159,7 +160,7 @@ func (pb *PluginBuilder) WithStructValidator(
 //		}),
 //		config.FromEnv(sources.EnvOpts{}),
 //	).WithLogging(logging.Logging{
-//		Level:  multilog.DEBUG,
+//		Level:  "debug",
 //		Format: multilog.FormatText,
 //	}).Build(cfg)
 //	if err != nil {
@@ -168,24 +169,8 @@ func (pb *PluginBuilder) WithStructValidator(
 func (pb *PluginBuilder) WithLogging(
 	cfg logging.Logging,
 ) *PluginBuilder {
-	level, ok, err := logging.ParseLogLevel(cfg.Level)
-	if err != nil {
-		panic(err)
-	}
-	if !ok {
-		panic(fmt.Errorf("invalid log level: %s", cfg.Level))
-	}
-	err = multilog.RegisterLogger(
-		multilog.LogMethod("console"),
-		multilog.NewConsoleLogger(&multilog.NewConsoleLoggerArgs{
-			Level:  level,
-			Format: cfg.Format,
-		}),
-	)
-	if err != nil {
-		panic(err)
-	}
-
+	c := cfg
+	pb.loggingCfg = &c
 	return pb
 }
 
@@ -199,8 +184,17 @@ func (pb *PluginBuilder) WithOptions(
 
 // Build loads configuration into the target struct using auto-detection
 func (pb *PluginBuilder) Build(target any) error {
-	// Apply options to config settings (currently just for validation)
-	_ = NewSettings(pb.options)
+	settings := NewSettings(pb.options)
+
+	if pb.loggingCfg != nil {
+		if err := logging.Configure(*pb.loggingCfg); err != nil {
+			return err
+		}
+	} else if settings.logging.Level != "" || settings.logging.Format != "" {
+		if err := logging.Configure(settings.logging); err != nil {
+			return err
+		}
+	}
 
 	loader := NewConfigLoaderWithConfig(target, pb.config)
 
@@ -209,33 +203,15 @@ func (pb *PluginBuilder) Build(target any) error {
 		loader.SetDefaults(pb.defaults)
 	}
 
+	if pb.validator != nil {
+		loader.SetValidator(*pb.validator)
+	}
+
 	multilog.Debug("go-config.builder.Build", "building config loader", map[string]any{
 		"defaults":   pb.defaults,
 		"targetType": fmt.Sprintf("%T", target),
 		"validator":  pb.validator,
 	})
-
-	// // Auto-detect validation strategy if no validator is set
-	// if pb.validator == nil {
-	// 	detector := validation.New()
-
-	// 	info := detector.Struct(target)
-
-	// 	if info.HasGeneratedCode {
-	// 		// Use generated validation - let the loader handle this automatically
-	// 		// The loader will auto-detect and create the appropriate adapter
-	// 		pb.validator = nil
-	// 	} else {
-	// 		// Use unified validator with auto-detection
-	// 		validatorConfig := validation.DefaultValidatorConfig()
-	// 		pb.validator = validation.NewWithConfig(validatorConfig)
-	// 	}
-	// }
-
-	// if pb.validator != nil {
-	// 	loader.SetValidator(*pb.validator)
-	// }
-	// If pb.validator is nil, let the loader auto-detect the appropriate validator
 
 	// Add all plugins
 	for _, pluginLoader := range pb.pluginLoaders {

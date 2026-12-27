@@ -38,9 +38,6 @@ func main() {
 	multilog.Error("config", "loaded", map[string]interface{}{
 		"config": cfg,
 	})
-	multilog.Fatal("config", "loaded", map[string]interface{}{
-		"config": cfg,
-	})
 	multilog.Trace("config", "loaded", map[string]interface{}{
 		"config": cfg,
 	})

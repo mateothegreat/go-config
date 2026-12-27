@@ -131,6 +131,11 @@ func IsRequiredInt(i int) bool {
 	return i != 0
 }
 
+// IsRequiredInt32 checks if an int32 is not zero
+func IsRequiredInt32(i int32) bool {
+	return i != 0
+}
+
 // IsRequiredInt64 checks if an int64 is not zero
 func IsRequiredInt64(i int64) bool {
 	return i != 0
@@ -153,6 +158,16 @@ func HasMinInt(i, min int) bool {
 
 // HasMaxInt checks maximum int value
 func HasMaxInt(i, max int) bool {
+	return i <= max
+}
+
+// HasMinInt32 checks minimum int32 value
+func HasMinInt32(i, min int32) bool {
+	return i >= min
+}
+
+// HasMaxInt32 checks maximum int32 value
+func HasMaxInt32(i, max int32) bool {
 	return i <= max
 }
 
@@ -224,6 +239,26 @@ func IsOneOfString(s string, allowed []string) bool {
 
 // IsOneOfInt checks if int is one of allowed values
 func IsOneOfInt(i int, allowed []int) bool {
+	for _, a := range allowed {
+		if i == a {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOneOfInt32 checks if int32 is one of allowed values
+func IsOneOfInt32(i int32, allowed []int32) bool {
+	for _, a := range allowed {
+		if i == a {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOneOfInt64 checks if int64 is one of allowed values
+func IsOneOfInt64(i int64, allowed []int64) bool {
 	for _, a := range allowed {
 		if i == a {
 			return true
