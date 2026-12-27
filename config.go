@@ -81,8 +81,22 @@ import (
 	"strings"
 
 	"github.com/ilyakaznacheev/cleanenv"
+	"github.com/mateothegreat/go-multilog/multilog"
 	"gopkg.in/yaml.v3"
 )
+
+func init() {
+	err := multilog.RegisterLogger(
+		multilog.LogMethod("console"),
+		multilog.NewConsoleLogger(&multilog.NewConsoleLoggerArgs{
+			Level:  multilog.TRACE,
+			Format: multilog.FormatText,
+		}),
+	)
+	if err != nil {
+		panic(err)
+	}
+}
 
 // Default file patterns, used unless WithFilePattern or WithBaseFilePattern says otherwise.
 const (
@@ -116,8 +130,8 @@ type ConfigSettings struct {
 	filePattern string
 }
 
-// newSettings applies opts over the package defaults.
-func newSettings(opts []Option) ConfigSettings {
+// NewSettings applies opts over the package defaults.
+func NewSettings(opts []Option) ConfigSettings {
 	resolved := ConfigSettings{
 		searchPaths: defaultSearchPaths,
 		filePattern: DefaultFilePattern,
@@ -181,7 +195,7 @@ func WithFilePattern(pattern string) Option {
 //		log.Fatalf("config: %v", err)
 //	}
 func Load[T any](path string, opts ...Option) (*T, error) {
-	lookup := newSettings(opts)
+	lookup := NewSettings(opts)
 
 	cfg := new(T)
 
@@ -248,7 +262,7 @@ func Load[T any](path string, opts ...Option) (*T, error) {
 //		log.Fatalf("missing properties: %v", invalid.Fields)
 //	}
 func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
-	lookup := newSettings(opts)
+	lookup := NewSettings(opts)
 
 	cfgPath := lookup.find(path)
 

@@ -3,6 +3,8 @@ package config
 import (
 	"context"
 
+	config "github.com/mateothegreat/go-config"
+	goconfig "github.com/mateothegreat/go-config"
 	"github.com/mateothegreat/go-config/plugins"
 	"github.com/mateothegreat/go-config/plugins/sources"
 	"github.com/mateothegreat/go-multilog/multilog"
@@ -45,8 +47,8 @@ func (fb *FluentBuilder) WithDefaults(defaults any) Builder {
 }
 
 // WithValidator sets a custom validator
-func (fb *FluentBuilder) WithValidator(validator validation.Validator) Builder {
-	fb.validator = &validator
+func (fb *FluentBuilder) WithValidator(validator *validation.Validator) Builder {
+	fb.validator = validator
 	return fb
 }
 
@@ -103,6 +105,7 @@ type PluginBuilder struct {
 	config        LoaderConfig
 	defaults      any
 	validator     *validation.Validator
+	options       []config.Option
 }
 
 // LoadWithPlugins creates a new config builder that accepts plugin constructor functions
@@ -120,13 +123,15 @@ func (pb *PluginBuilder) WithDefaults(def any) *PluginBuilder {
 }
 
 // WithValidator sets the validator for the config
-func (pb *PluginBuilder) WithValidator(v validation.Validator) *PluginBuilder {
-	pb.validator = &v
+func (pb *PluginBuilder) WithValidator(v *validation.Validator) *PluginBuilder {
+	pb.validator = v
 	return pb
 }
 
 // WithStructValidator sets up struct tag-based validation with optional custom validators
-func (pb *PluginBuilder) WithStructValidator(customValidators ...func(*validation.Validator)) *PluginBuilder {
+func (pb *PluginBuilder) WithStructValidator(
+	customValidators ...func(*validation.Validator),
+) *PluginBuilder {
 	config := validation.DefaultValidatorConfig()
 	validator := validation.NewWithConfig(config)
 	for _, fn := range customValidators {
@@ -136,8 +141,19 @@ func (pb *PluginBuilder) WithStructValidator(customValidators ...func(*validatio
 	return pb
 }
 
+// WithOptions sets the options for the config
+func (pb *PluginBuilder) WithOptions(
+	opts ...config.Option,
+) *PluginBuilder {
+	pb.options = opts
+	return pb
+}
+
 // Build loads configuration into the target struct using auto-detection
 func (pb *PluginBuilder) Build(target any) error {
+	// Apply options to config settings (currently just for validation)
+	_ = goconfig.NewSettings(pb.options)
+	
 	loader := NewConfigLoaderWithConfig(target, pb.config)
 
 	// Set defaults
@@ -217,6 +233,7 @@ type BuilderConfig struct {
 	sources   []BuilderSource
 	defaults  any
 	validator *validation.Validator
+	options   []config.Option
 }
 
 // Source creates a new source builder (legacy)
@@ -236,8 +253,8 @@ func (cb *BuilderConfig) WithDefaults(def any) *BuilderConfig {
 }
 
 // WithValidator sets the validator for the config (legacy)
-func (cb *BuilderConfig) WithValidator(v validation.Validator) *BuilderConfig {
-	cb.validator = &v
+func (cb *BuilderConfig) WithValidator(v *validation.Validator) *BuilderConfig {
+	cb.validator = v
 	return cb
 }
 

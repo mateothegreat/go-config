@@ -32,7 +32,7 @@ type Builder interface {
 	// WithDefaults sets default values
 	WithDefaults(defaults any) Builder
 	// WithValidator sets a custom validator
-	WithValidator(validator validation.Validator) Builder
+	WithValidator(validator *validation.Validator) Builder
 	// Build loads configuration into the target struct
 	Build(target any) error
 }

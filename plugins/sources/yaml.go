@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"github.com/mateothegreat/go-multilog/multilog"
 	"gopkg.in/yaml.v3"
@@ -10,7 +11,8 @@ import (
 
 // YAMLOpts are the options for the YAML plugin
 type YAMLOpts struct {
-	Path string
+	Paths    []string
+	Filename string
 }
 
 // YAMLSource is the YAML file configuration source
@@ -24,7 +26,35 @@ type YAMLFactory struct{}
 // Create creates a new YAML plugin instance
 func (f *YAMLFactory) Create(opts any) (Plugin, error) {
 	o := opts.(YAMLOpts)
-	return &YAMLSource{Path: o.Path}, nil
+	multilog.Info("yaml.go:YAMLFactory.Create", "creating YAML plugin", map[string]any{
+		"paths":    o.Paths,
+		"filename": o.Filename,
+	})
+	// If Paths and Filename are provided, search for the file
+	var path string
+	if len(o.Paths) > 0 && o.Filename != "" {
+		for _, dir := range o.Paths {
+			candidate := filepath.Join(dir, o.Filename)
+			multilog.Info("yaml.go:YAMLFactory.Create", "checking YAML file", map[string]any{
+				"path": candidate,
+			})
+			if _, err := os.Stat(candidate); err == nil {
+				path = candidate
+				multilog.Info("yaml.go:YAMLFactory.Create", "found YAML file", map[string]any{
+					"path": path,
+				})
+				break
+			}
+		}
+		// If not found in search paths, use the filename as-is
+		if path == "" {
+			path = o.Filename
+		}
+	} else if o.Filename != "" {
+		path = o.Filename
+	}
+
+	return &YAMLSource{Path: path}, nil
 }
 
 // Metadata returns YAML plugin metadata
