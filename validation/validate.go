@@ -1,4 +1,4 @@
-package goconfig
+package validation
 
 import (
 	"fmt"
@@ -115,7 +115,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 //		return errors.New("database password is mandatory in this service")
 //	}
 func MissingProperties(v any) ([]string, error) {
-	val, err := structValue(reflect.ValueOf(v))
+	val, err := StructValue(reflect.ValueOf(v))
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func joinProperty(path, name string) string {
 
 // structValue dereferences pointers until it reaches a struct, returning a descriptive error when
 // the input is nil or is not a struct at all.
-func structValue(val reflect.Value) (reflect.Value, error) {
+func StructValue(val reflect.Value) (reflect.Value, error) {
 	if !val.IsValid() {
 		return reflect.Value{}, fmt.Errorf("expected a struct or a pointer to a struct, got nil")
 	}

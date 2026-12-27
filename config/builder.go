@@ -2,9 +2,9 @@ package config
 
 import (
 	"context"
+	"fmt"
 
-	config "github.com/mateothegreat/go-config"
-	goconfig "github.com/mateothegreat/go-config"
+	"github.com/mateothegreat/go-config/logging"
 	"github.com/mateothegreat/go-config/plugins"
 	"github.com/mateothegreat/go-config/plugins/sources"
 	"github.com/mateothegreat/go-multilog/multilog"
@@ -105,7 +105,7 @@ type PluginBuilder struct {
 	config        LoaderConfig
 	defaults      any
 	validator     *validation.Validator
-	options       []config.Option
+	options       []Option
 }
 
 // LoadWithPlugins creates a new config builder that accepts plugin constructor functions
@@ -141,9 +141,57 @@ func (pb *PluginBuilder) WithStructValidator(
 	return pb
 }
 
+// WithLogging sets the logging for the config.
+//
+// Arguments:
+//   - cfg: The logging configuration to use.
+//
+// Returns:
+//   - The plugin builder.
+//
+// Example:
+//
+//	cfg := &AppConfig{}
+//	err := config.LoadWithPlugins(
+//		config.FromYAML(sources.YAMLOpts{
+//			Paths:    []string{".", "..", "../..", "~/", "~/.config"},
+//			Filename: "config.yaml",
+//		}),
+//		config.FromEnv(sources.EnvOpts{}),
+//	).WithLogging(logging.Logging{
+//		Level:  multilog.DEBUG,
+//		Format: multilog.FormatText,
+//	}).Build(cfg)
+//	if err != nil {
+//		log.Fatalf("Failed to load configuration: %v", err)
+//	}
+func (pb *PluginBuilder) WithLogging(
+	cfg logging.Logging,
+) *PluginBuilder {
+	level, ok, err := logging.ParseLogLevel(cfg.Level)
+	if err != nil {
+		panic(err)
+	}
+	if !ok {
+		panic(fmt.Errorf("invalid log level: %s", cfg.Level))
+	}
+	err = multilog.RegisterLogger(
+		multilog.LogMethod("console"),
+		multilog.NewConsoleLogger(&multilog.NewConsoleLoggerArgs{
+			Level:  level,
+			Format: cfg.Format,
+		}),
+	)
+	if err != nil {
+		panic(err)
+	}
+
+	return pb
+}
+
 // WithOptions sets the options for the config
 func (pb *PluginBuilder) WithOptions(
-	opts ...config.Option,
+	opts ...Option,
 ) *PluginBuilder {
 	pb.options = opts
 	return pb
@@ -152,7 +200,7 @@ func (pb *PluginBuilder) WithOptions(
 // Build loads configuration into the target struct using auto-detection
 func (pb *PluginBuilder) Build(target any) error {
 	// Apply options to config settings (currently just for validation)
-	_ = goconfig.NewSettings(pb.options)
+	_ = NewSettings(pb.options)
 
 	loader := NewConfigLoaderWithConfig(target, pb.config)
 
@@ -162,9 +210,9 @@ func (pb *PluginBuilder) Build(target any) error {
 	}
 
 	multilog.Debug("go-config.builder.Build", "building config loader", map[string]any{
-		"defaults":  pb.defaults,
-		"target":    target,
-		"validator": pb.validator,
+		"defaults":   pb.defaults,
+		"targetType": fmt.Sprintf("%T", target),
+		"validator":  pb.validator,
 	})
 
 	// // Auto-detect validation strategy if no validator is set
@@ -191,14 +239,15 @@ func (pb *PluginBuilder) Build(target any) error {
 
 	// Add all plugins
 	for _, pluginLoader := range pb.pluginLoaders {
-		if plugin, err := pluginLoader(); err == nil {
-			loader.Use(plugin)
-		} else {
+		plugin, err := pluginLoader()
+		if err != nil {
+			// plugin is nil on error, so it cannot be named here.
 			multilog.Error("go-config.builder.Build", "failed to add plugin", map[string]any{
-				"name":  plugin.Name(),
 				"error": err,
 			})
+			continue
 		}
+		loader.Use(plugin)
 	}
 
 	err := loader.Load(context.Background())
@@ -225,7 +274,7 @@ type BuilderConfig struct {
 	sources   []BuilderSource
 	defaults  any
 	validator *validation.Validator
-	options   []config.Option
+	options   []Option
 }
 
 // Source creates a new source builder (legacy)

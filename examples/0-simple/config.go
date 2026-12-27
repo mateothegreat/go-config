@@ -1,10 +1,15 @@
 package main
 
+import (
+	"github.com/mateothegreat/go-config/logging"
+)
+
 // Embedded struct definitions
 type BaseConfig struct {
-	Host    string `yaml:"host"    validate:"required"`
-	Port    int    `yaml:"port"    validate:"required,min=1,max=65535"`
-	Default string `yaml:"default" validate:"required"                 default:"default"`
+	Host    string          `yaml:"host"    validate:"required"`
+	Port    int             `yaml:"port"    validate:"required,min=1,max=65535"`
+	Default string          `yaml:"default" validate:"required"                 default:"default"`
+	Logging logging.Logging `yaml:"logging"`
 }
 
 type AuthConfig struct {

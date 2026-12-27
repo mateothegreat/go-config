@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,50 +12,49 @@ import (
 
 // YAMLOpts are the options for the YAML plugin
 type YAMLOpts struct {
-	Paths    []string
+	// Paths are the directories searched in order for Filename.
+	Paths []string
+	// Filename is the file name to look for inside each of Paths. When Paths
+	// is empty, Filename is used as a path as-is.
 	Filename string
 }
 
 // YAMLSource is the YAML file configuration source
 type YAMLSource struct {
 	Path string
+	// searched lists the candidate paths checked when no file was found, so
+	// Load can report them instead of a misleading bare-filename error.
+	searched []string
 }
 
 // YAMLFactory creates YAML source plugins
 type YAMLFactory struct{}
 
-// Create creates a new YAML plugin instance
+// Create creates a new YAML plugin instance.
+//
+// When Paths and Filename are set, the first existing candidate
+// filepath.Join(dir, Filename) is used. If none exists, Create still succeeds
+// and Load returns an error listing every candidate that was searched.
 func (f *YAMLFactory) Create(opts any) (Plugin, error) {
 	o := opts.(YAMLOpts)
-	multilog.Info("yaml.go:YAMLFactory.Create", "creating YAML plugin", map[string]any{
-		"paths":    o.Paths,
-		"filename": o.Filename,
-	})
-	// If Paths and Filename are provided, search for the file
-	var path string
-	if len(o.Paths) > 0 && o.Filename != "" {
-		for _, dir := range o.Paths {
-			candidate := filepath.Join(dir, o.Filename)
-			multilog.Info("yaml.go:YAMLFactory.Create", "checking YAML file", map[string]any{
-				"path": candidate,
-			})
-			if _, err := os.Stat(candidate); err == nil {
-				path = candidate
-				multilog.Info("yaml.go:YAMLFactory.Create", "found YAML file", map[string]any{
-					"path": path,
-				})
-				break
-			}
-		}
-		// If not found in search paths, use the filename as-is
-		if path == "" {
-			path = o.Filename
-		}
-	} else if o.Filename != "" {
-		path = o.Filename
+
+	if len(o.Paths) == 0 || o.Filename == "" {
+		return &YAMLSource{Path: o.Filename}, nil
 	}
 
-	return &YAMLSource{Path: path}, nil
+	src := &YAMLSource{}
+	for _, dir := range o.Paths {
+		candidate := filepath.Join(dir, o.Filename)
+		src.searched = append(src.searched, candidate)
+		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+			src.Path = candidate
+			multilog.Debug("yaml.go:YAMLFactory.Create", "found YAML file", map[string]any{
+				"path": candidate,
+			})
+			break
+		}
+	}
+	return src, nil
 }
 
 // Metadata returns YAML plugin metadata
@@ -74,11 +74,18 @@ func (y *YAMLSource) Name() string {
 	return "yaml"
 }
 
-// Load loads configuration from a YAML file
+// Load loads configuration from a YAML file.
+//
+// If no file was found during Create, the returned error wraps
+// os.ErrNotExist and names every searched path.
 func (y *YAMLSource) Load(ctx context.Context) (map[string]any, error) {
+	if y.Path == "" {
+		return nil, fmt.Errorf("yaml: no config file found, searched %v: %w", y.searched, os.ErrNotExist)
+	}
+
 	raw, err := os.ReadFile(y.Path)
 	if err != nil {
-		multilog.Debug("go-config.sources.yaml", "failed to read YAML file", map[string]any{
+		multilog.Error("go-config.sources.yaml", "failed to read YAML file", map[string]any{
 			"error": err,
 			"path":  y.Path,
 		})
@@ -89,7 +96,7 @@ func (y *YAMLSource) Load(ctx context.Context) (map[string]any, error) {
 
 	err = yaml.Unmarshal(raw, &data)
 	if err != nil {
-		multilog.Debug("go-config.sources.yaml", "failed to unmarshal YAML file", map[string]any{
+		multilog.Error("go-config.sources.yaml", "failed to unmarshal YAML file", map[string]any{
 			"error": err,
 			"path":  y.Path,
 		})

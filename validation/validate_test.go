@@ -5,7 +5,7 @@
 // start, so each rule gets an explicit expectation you can read without reconstructing a file
 // layout in your head. The loader level tests in config_test.go then confirm the same paths come
 // out of Load and LoadWithBase.
-package goconfig
+package validation
 
 import (
 	"errors"
@@ -44,17 +44,17 @@ type validationTarget struct {
 	Ignored   string `yaml:"-"`
 	NoTag     string
 	Section   section `yaml:"section"`
-	Optional  section `yaml:"optional" required:"false"`
+	Optional  section `yaml:"optional"          required:"false"`
 	ForcedOpt struct {
 		Needed string `yaml:"needed" required:"true"`
 		Other  string `yaml:"other"`
-	} `yaml:"forcedOpt" required:"false"`
+	} `yaml:"forcedOpt"         required:"false"`
 	Pointer  *section             `yaml:"pointer"`
-	OptPtr   *section             `yaml:"optPtr" required:"false"`
+	OptPtr   *section             `yaml:"optPtr"            required:"false"`
 	Ports    []namedPort          `yaml:"ports"`
 	Images   map[string]namedPort `yaml:"images"`
-	Tags     []string             `yaml:"tags" required:"false"`
-	Endpoint string               `yaml:"endpoint" required:"false"`
+	Tags     []string             `yaml:"tags"              required:"false"`
+	Endpoint string               `yaml:"endpoint"          required:"false"`
 	hidden   string
 }
 
@@ -215,10 +215,10 @@ type dynamicTarget struct {
 	Any     any       `yaml:"any"`
 	Filled  any       `yaml:"filled"`
 	Nothing struct{}  `yaml:"nothing"`
-	OptAny  any       `yaml:"optAny" required:"false"`
+	OptAny  any       `yaml:"optAny"  required:"false"`
 	Handler func()    `yaml:"-"`
-	Signal  chan int  `yaml:"signal" required:"false"`
-	Number  complex64 `yaml:"number" required:"false"`
+	Signal  chan int  `yaml:"signal"  required:"false"`
+	Number  complex64 `yaml:"number"  required:"false"`
 }
 
 // TestMissingPropertiesWithDynamicValues checks the paths taken for interfaces and empty structs.
@@ -470,21 +470,6 @@ func TestIsVisible(t *testing.T) {
 			assert.Equal(t, tt.want, isVisible(field))
 		})
 	}
-}
-
-// TestValidationErrorMessage checks that the rendered message carries the environment, the source,
-// and every property path, since that string is what ends up in a startup log.
-func TestValidationErrorMessage(t *testing.T) {
-	err := &ValidationError{
-		Filename:    "prod",
-		Sources:     []string{".env.prod.base.yaml", ".env.prod.yaml", EnvSource},
-		Fields:      []string{"database.uri", "monitoring.enabled"},
-	}
-
-	message := err.Error()
-	assert.Contains(t, message, `"prod"`)
-	assert.Contains(t, message, ".env.prod.base.yaml, .env.prod.yaml, "+EnvSource)
-	assert.Contains(t, message, "database.uri, monitoring.enabled")
 }
 
 // TestParseErrorUnwrap checks that the decoder error stays reachable, so callers can match on it

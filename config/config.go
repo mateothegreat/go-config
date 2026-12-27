@@ -1,4 +1,4 @@
-// Package goconfig loads layered YAML configuration into your own struct types and tells you, by
+// Package config loads layered YAML configuration into your own struct types and tells you, by
 // property name, what is missing.
 //
 // You get up to three sources per environment, applied from weakest to strongest:
@@ -69,34 +69,16 @@
 //	if errors.As(err, &invalid) {
 //		log.Printf("set these in one of %v: %v", invalid.Sources, invalid.Fields)
 //	}
-package goconfig
+package config
 
 import (
-	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
 
-	"github.com/ilyakaznacheev/cleanenv"
+	"github.com/mateothegreat/go-config/logging"
+	"github.com/mateothegreat/go-config/util"
 	"github.com/mateothegreat/go-multilog/multilog"
-	"gopkg.in/yaml.v3"
 )
-
-func init() {
-	err := multilog.RegisterLogger(
-		multilog.LogMethod("console"),
-		multilog.NewConsoleLogger(&multilog.NewConsoleLoggerArgs{
-			Level:  multilog.TRACE,
-			Format: multilog.FormatText,
-		}),
-	)
-	if err != nil {
-		panic(err)
-	}
-}
 
 // Default file patterns, used unless WithFilePattern or WithBaseFilePattern says otherwise.
 const (
@@ -128,6 +110,7 @@ type Option func(*ConfigSettings)
 type ConfigSettings struct {
 	searchPaths []string
 	filePattern string
+	logging     logging.Logging
 }
 
 // NewSettings applies opts over the package defaults.
@@ -135,6 +118,10 @@ func NewSettings(opts []Option) ConfigSettings {
 	resolved := ConfigSettings{
 		searchPaths: defaultSearchPaths,
 		filePattern: DefaultFilePattern,
+		logging: logging.Logging{
+			Level:  "info",
+			Format: multilog.FormatText,
+		},
 	}
 
 	for _, opt := range opts {
@@ -159,6 +146,14 @@ func WithSearchPaths(paths ...string) Option {
 		if len(paths) > 0 {
 			s.searchPaths = append([]string(nil), paths...)
 		}
+	}
+}
+
+// WithLogging sets the logging settings for a load. The level is applied before the config file is
+// layered, so messages logged while loading already use it.
+func WithLogging(logging logging.Logging) Option {
+	return func(s *ConfigSettings) {
+		s.logging = logging
 	}
 }
 
@@ -197,14 +192,20 @@ func WithFilePattern(pattern string) Option {
 func Load[T any](path string, opts ...Option) (*T, error) {
 	lookup := NewSettings(opts)
 
+	cfgPath := lookup.find(path)
+
+	if err := logging.ApplyLogLevel(cfgPath, lookup.logging); err != nil {
+		return nil, err
+	}
+
 	cfg := new(T)
 
-	sources, err := layer(cfg, lookup.find(path))
+	sources, err := util.Layer(cfg, cfgPath)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := validate(cfg, path, sources); err != nil {
+	if err := util.Validate(cfg, path, sources); err != nil {
 		return nil, err
 	}
 
@@ -266,28 +267,32 @@ func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 
 	cfgPath := lookup.find(path)
 
+	if err := logging.ApplyLogLevel(cfgPath, lookup.logging); err != nil {
+		return nil, err
+	}
+
 	base := new(B)
 	cfg := new(T)
 
-	baseSources, err := layer(base, cfgPath)
+	baseSources, err := util.Layer(base, cfgPath)
 	if err != nil {
 		return nil, err
 	}
 
-	cfgSources, err := layer(cfg, cfgPath)
+	cfgSources, err := util.Layer(cfg, cfgPath)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := merge(cfg, base); err != nil {
+	if err := util.Merge(cfg, base); err != nil {
 		return nil, err
 	}
 
-	if err := validate(base, path, baseSources); err != nil {
+	if err := util.Validate(base, path, baseSources); err != nil {
 		return nil, err
 	}
 
-	if err := validate(cfg, path, cfgSources); err != nil {
+	if err := util.Validate(cfg, path, cfgSources); err != nil {
 		return nil, err
 	}
 
@@ -306,128 +311,4 @@ func (s ConfigSettings) find(filename string) string {
 		return ""
 	}
 	return ""
-}
-
-// layer decodes each path into target in the order given, then applies environment variables, and
-// returns the sources that contributed so an error can name them.
-//
-// Order is the whole point: a later document only overwrites the properties it actually contains,
-// so passing the base file before the service file gives the service file the final say, and
-// environment variables come last because they outrank every file. Empty paths are skipped, which
-// is how a missing file becomes a no-op rather than a special case at the call site.
-//
-// target must be a pointer to a struct. Passing a pointer to a pointer silently disables every env
-// tag, because cleanenv dereferences exactly one level and then rejects the value, so keep the
-// single level of indirection.
-func layer(target any, paths ...string) ([]string, error) {
-	sources := make([]string, 0, len(paths)+1)
-
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-
-		if err := decodeFile(path, target); err != nil {
-			return nil, &ParseError{Filename: path, Err: err}
-		}
-
-		sources = append(sources, path)
-	}
-
-	if err := cleanenv.ReadEnv(target); err != nil {
-		return nil, &ParseError{Filename: EnvSource, Err: err}
-	}
-
-	return append(sources, EnvSource), nil
-}
-
-// decodeFile decodes a YAML document into target.
-//
-// The decode happens here rather than through cleanenv.ReadConfig for two reasons. First, cleanenv
-// reformats the decoder error with %s, which breaks errors.Is and errors.As on the underlying YAML
-// error. Second, cleanenv reports an empty file as a failure, while an empty service file is a
-// perfectly reasonable way to say "no overrides", so io.EOF is treated as an empty document.
-//
-// Unknown keys are ignored, matching gopkg.in/yaml.v3 defaults. A property that exists in the file
-// but not in the struct is therefore dropped silently, so double check spelling when a value does
-// not arrive.
-func decodeFile(path string, target any) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	if err := yaml.NewDecoder(file).Decode(target); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-
-	return nil
-}
-
-// validate turns missing required properties into a ValidationError that names them, along with
-// every source that was consulted so you know where you can set them.
-func validate(target any, filename string, sources []string) error {
-	missing, err := MissingProperties(target)
-	if err != nil {
-		return fmt.Errorf("cannot validate config from %s: %w", strings.Join(sources, ", "), err)
-	}
-
-	if len(missing) > 0 {
-		return &ValidationError{Filename: filename, Sources: sources, Fields: missing}
-	}
-
-	return nil
-}
-
-// merge copies base values into cfg for every property cfg left empty, matching properties by Go
-// field name and type so promoted fields of an embedded base struct are filled too.
-//
-// The walk is recursive rather than top level, so overriding one property in a section keeps the
-// remaining base values for that section instead of discarding them.
-//
-// Precedence does not depend on the emptiness rules used here, which matters because a false bool
-// and a zero number both look empty. By the time this runs, base already has the service file
-// layered onto it, so the value being copied is the winning value rather than a stale base default.
-func merge(cfg, base any) error {
-	cfgVal, err := structValue(reflect.ValueOf(cfg))
-	if err != nil {
-		return fmt.Errorf("cannot merge base config: %w", err)
-	}
-
-	baseVal, err := structValue(reflect.ValueOf(base))
-	if err != nil {
-		return fmt.Errorf("cannot merge base config: %w", err)
-	}
-
-	mergeMissing(cfgVal, baseVal)
-
-	return nil
-}
-
-// mergeMissing is the recursive worker behind merge. Both values must be structs, though they need
-// not be the same type: only fields that exist on both sides with an identical type are considered.
-func mergeMissing(dst, src reflect.Value) {
-	srcType := src.Type()
-	for i := 0; i < srcType.NumField(); i++ {
-		field := srcType.Field(i)
-		if field.PkgPath != "" {
-			continue
-		}
-
-		srcField := src.Field(i)
-		dstField := dst.FieldByName(field.Name)
-		if !dstField.IsValid() || !dstField.CanSet() || dstField.Type() != srcField.Type() {
-			continue
-		}
-
-		if srcField.Kind() == reflect.Struct {
-			mergeMissing(dstField, srcField)
-			continue
-		}
-
-		if isEmpty(dstField) && !isEmpty(srcField) {
-			dstField.Set(srcField)
-		}
-	}
 }
