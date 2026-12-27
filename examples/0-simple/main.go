@@ -5,7 +5,6 @@ import (
 
 	"github.com/mateothegreat/go-config/config"
 	"github.com/mateothegreat/go-config/plugins/sources"
-	"github.com/sanity-io/litter"
 )
 
 func main() {
@@ -21,6 +20,4 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load configuration: %v", err)
 	}
-
-	litter.Dump(cfg)
 }
