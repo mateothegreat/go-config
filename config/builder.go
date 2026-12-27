@@ -153,7 +153,7 @@ func (pb *PluginBuilder) WithOptions(
 func (pb *PluginBuilder) Build(target any) error {
 	// Apply options to config settings (currently just for validation)
 	_ = goconfig.NewSettings(pb.options)
-	
+
 	loader := NewConfigLoaderWithConfig(target, pb.config)
 
 	// Set defaults
@@ -193,12 +193,8 @@ func (pb *PluginBuilder) Build(target any) error {
 	for _, pluginLoader := range pb.pluginLoaders {
 		if plugin, err := pluginLoader(); err == nil {
 			loader.Use(plugin)
-			multilog.Debug("go-config.builder.Build", "loaded plugin", map[string]any{
-				"name":   plugin.Name(),
-				"plugin": plugin,
-			})
 		} else {
-			multilog.Debug("go-config.builder.Build", "failed to add plugin", map[string]any{
+			multilog.Error("go-config.builder.Build", "failed to add plugin", map[string]any{
 				"name":  plugin.Name(),
 				"error": err,
 			})
@@ -207,15 +203,11 @@ func (pb *PluginBuilder) Build(target any) error {
 
 	err := loader.Load(context.Background())
 	if err != nil {
-		multilog.Debug("go-config.builder.Build", "failed to load config", map[string]any{
+		multilog.Error("go-config.builder.Build", "failed to load config", map[string]any{
 			"error": err,
 		})
 		return err
 	}
-
-	multilog.Debug("go-config.builder.Build", "loaded config", map[string]any{
-		"target": target,
-	})
 
 	return nil
 }
