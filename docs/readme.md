@@ -1,189 +1,251 @@
 # go-config
 
-**A unified, well-architected configuration management library for Go with built-in validation and error correlation.**
+Layered YAML configuration for Go. It loads files and environment variables into your own struct
+types, applies the log level and format before anything else is read, and reports every required
+property that is still empty by its YAML path.
 
 ## Features
 
-- 🏗️ **Well-architected design** with clear separation of concerns.
-- ⚡ **Multiple validation strategies** - Auto-detection, Generated, Reflection, and Fast validation.
-- 🔗 **Unified plugin system** for configuration sources (YAML, Environment variables, etc.).
-- 🎯 **Advanced error correlation** with contextual suggestions.
-- 📝 **Fluent API** for both configuration loading and validation.
-- 🚀 **Zero-reflection code generation** for high-performance validation.
-- 💡 **Intelligent field mapping** with automatic tag detection.
+- Layered sources: a shared base file, a service file, then environment variables.
+- Property-level precedence: a service file overrides only the properties it contains.
+- Missing required properties are returned by YAML path in one error.
+- Parse errors name the file that failed and keep the decoder error reachable with `errors.As`.
+- Logging level and format are configured from the config file, `LOG_LEVEL`/`LOG_FORMAT`, or code.
+- A plugin-based loader (`LoadWithPlugins`) for YAML and environment sources.
 
-## Quick Start
-
-### Installation
+## Installation
 
 ```bash
 go get github.com/mateothegreat/go-config
 ```
 
-### Basic Usage
-
-Let's first setup our configuration structs. Create a file called `config.go` in the root of your project with the following content:
+Import the packages you use:
 
 ```go
-package main
-
-type ServerConfig struct {
- Name string `validate:"required,minlen=3,maxlen=50" yaml:"name"`
- Host string `validate:"required" yaml:"host"`
- Port int    `validate:"min=1,max=65535" yaml:"port"`
-
- Environment string `validate:"oneof=dev|staging|prod" yaml:"environment"`
- Version     string `validate:"required,regex=^v[0-9]+\\.[0-9]+\\.[0-9]+$" yaml:"version"`
-
- Debug   bool `yaml:"debug"`
- Metrics bool `yaml:"metrics"`
- AdminEmail string `validate:"required,email" yaml:"admin_email"`
-}
-
-type DatabaseConfig struct {
- Host     string `validate:"required" yaml:"host"`
- Port     int    `validate:"min=1,max=65535" yaml:"port"`
- Database string `validate:"required,minlen=1,maxlen=63" yaml:"database"`
- Username string `validate:"required" yaml:"username"`
- Password string `validate:"required,minlen=8" yaml:"password"`
- MaxConnections int `validate:"min=1,max=1000" yaml:"max_connections"`
- Timeout        int `validate:"min=1,max=300" yaml:"timeout"`
- SSLMode string `validate:"oneof=disable|require|verify-ca|verify-full" yaml:"ssl_mode"`
-}
-
-type APIConfig struct {
- BaseURL string `validate:"required,url" yaml:"base_url"`
- APIKey  string `validate:"required,len=32,alphanumeric" yaml:"api_key"`
- Timeout int    `validate:"min=1,max=120" yaml:"timeout"`
- RateLimit        int  `validate:"min=1,max=10000" yaml:"rate_limit"`
- RateLimitEnabled bool `yaml:"rate_limit_enabled"`
- TLSVerify bool `yaml:"tls_verify"`
-}
-
-type Config struct {
- Server   ServerConfig   `yaml:"server"`
- Database DatabaseConfig `yaml:"database"`
- API      APIConfig      `yaml:"api"`
-}
+import (
+	"github.com/mateothegreat/go-config/config"
+	"github.com/mateothegreat/go-config/logging"
+	"github.com/mateothegreat/go-config/plugins/sources"
+	"github.com/mateothegreat/go-config/validation"
+)
 ```
 
-### Layered Loading
+## Layered Loading
 
-The root package loads `.env.<environment>.yaml` files into your own struct types, applies
-environment variable overrides, and reports every required property that is still empty by its YAML
-path. It depends only on `cleanenv` and `yaml.v3`, not on the plugin system below.
+`config.Load` reads one service file and environment variables. `config.LoadWithBase` also reads a
+shared base file into a base type `B` and merges it into your type `T`.
 
 ```go
-import goconfig "github.com/mateothegreat/go-config"
-
 // BaseConfig holds the properties every service in a project shares.
 type BaseConfig struct {
- API struct {
-  BaseURL string `yaml:"baseUrl" env:"BASE_URL"`
-  Token   string `yaml:"token" env:"TOKEN" required:"false"`
- } `yaml:"api" env-prefix:"API_"`
+	API struct {
+		BaseURL string `yaml:"baseUrl" env:"BASE_URL"`
+		Token   string `yaml:"token"   env:"TOKEN"    required:"false"`
+	} `yaml:"api" env-prefix:"API_"`
 }
 
 // ServiceConfig embeds the base and adds what one service owns.
 type ServiceConfig struct {
- BaseConfig `yaml:",inline"`
- Foo        struct {
-  Bar string `yaml:"bar" env:"BAR"`
- } `yaml:"foo" env-prefix:"FOO_"`
+	BaseConfig `yaml:",inline"`
+	Foo        struct {
+		Bar string `yaml:"bar" env:"BAR"`
+	} `yaml:"foo" env-prefix:"FOO_"`
 }
 
 func main() {
-  cfg, err := goconfig.LoadWithBase[BaseConfig, ServiceConfig]("local")
+	cfg, err := config.LoadWithBase[BaseConfig, ServiceConfig]("local")
+	if err != nil {
+		var invalid *validation.ValidationError
+		if errors.As(err, &invalid) {
+			log.Fatalf("set these in one of %v: %v", invalid.Sources, invalid.Fields)
+		}
+		log.Fatal(err)
+	}
 
-  var invalid *goconfig.ValidationError
-  if errors.As(err, &invalid) {
-    log.Fatalf("set these in one of %v: %v", invalid.Sources, invalid.Fields)
-  }
-  if err != nil {
-    log.Fatal(err)
-  }
-
-  fmt.Println(cfg.API.BaseURL, cfg.Foo.Bar)
+	fmt.Println(cfg.API.BaseURL, cfg.Foo.Bar)
 }
 ```
 
 Sources are applied from weakest to strongest:
 
-1. `.env.<environment>.base.yaml`, decoded into the base type (`LoadWithBase` only).
-2. `.env.<environment>.yaml`, decoded into your config type and over the base type, so it wins
-   property by property, including when it sets `false` or `""`.
+1. The base file, decoded into `B`. Only `LoadWithBase` reads it. Default name: `base.yaml`.
+2. The service file, decoded into `T` and over the base values. Default name: the `path` argument
+   itself (`Load("config.yaml")` reads `config.yaml`).
 3. Environment variables, matched through the `env` and `env-prefix` tags.
 
-Files are searched in `.`, `..`, and `../..`. Every property is required unless it, or an enclosing
-section, is tagged `required:"false"`.
+A service file that sets `false` or `""` wins over a non-empty base value, because only the
+properties present in that document are touched.
 
-| Function | Purpose |
-| --- | --- |
-| `Load[T](env, opts...)` | Service file plus environment variables, no base file. |
-| `LoadWithBase[B, T](env, opts...)` | Base file, service file, and environment variables, merged into `T`. |
-| `MissingProperties(v)` | The YAML paths of the required properties that are empty in any struct. |
-| `WithSearchPaths(paths...)` | Replace the directories that are searched. |
-| `WithFilePattern(pattern)` | Rename the service file, for example `config.{env}.yaml`. |
-| `WithBaseFilePattern(pattern)` | Rename the base file. |
+Files are searched in `.`, `..`, `../..`, `~/`, and `~/.config`. The first match wins. An absolute
+`path` is used as-is. If no file exists, values come from environment variables alone.
 
-A file that exists but cannot be decoded returns a `*ParseError` naming the file. Required
-properties that are empty return a `*ValidationError` with the paths in `Fields`.
+### Naming the files per environment
 
-A project usually wraps the call once, so its services only name their own type:
+Use `{env}` in a pattern and pass the environment name as `path`:
 
 ```go
-func GetConfig[T any](env string) (*T, error) {
-  return goconfig.LoadWithBase[BaseConfig, T](env)
+cfg, err := config.Load[ServiceConfig](
+	"prod",
+	config.WithFilePattern("config.{env}.yaml"), // reads config.prod.yaml
+)
+
+cfg, err := config.LoadWithBase[BaseConfig, ServiceConfig](
+	"prod",
+	config.WithBaseFilePattern("base.{env}.yaml"), // reads base.prod.yaml
+)
+```
+
+A pattern without `{env}` names the same file for every environment.
+
+### Search paths
+
+```go
+cfg, err := config.Load[ServiceConfig](
+	"config.yaml",
+	config.WithSearchPaths("/etc/myapp", "."),
+)
+```
+
+Paths are checked in the order given. Calling `WithSearchPaths` with no arguments keeps the
+defaults.
+
+### Required properties
+
+Every property is required unless it is tagged `required:"false"`. On a struct, that tag makes the
+whole subtree optional. Use `required:"true"` to make a property required again inside an optional
+subtree.
+
+A false bool and a zero number count as empty, so a required `enabled: false` is reported as
+missing. Tag such fields `required:"false"`.
+
+A required property stays required after layering. A service file that sets `api.token: ""` fails
+validation unless `token` is tagged `required:"false"`.
+
+## Errors
+
+Both load functions return one of two typed errors, or a wrapped error for internal failures.
+
+| Type                          | Returned when                                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `*validation.ParseError`      | A config file exists but cannot be decoded. `Filename` names it, and `Unwrap` exposes the decoder error. |
+| `*validation.ValidationError` | Required properties are empty. `Fields` holds the YAML paths, and `Sources` lists what was read.         |
+
+```go
+cfg, err := config.LoadWithBase[BaseConfig, ServiceConfig]("prod")
+
+var parse *validation.ParseError
+var invalid *validation.ValidationError
+
+switch {
+case errors.As(err, &parse):
+	log.Fatalf("fix the YAML in %s: %v", parse.Filename, parse.Err)
+case errors.As(err, &invalid):
+	log.Fatalf("missing properties: %v", invalid.Fields)
 }
 ```
 
-### Loader API (Advanced Usage)
+Check a struct you built yourself with `validation.MissingProperties(&cfg)`, which returns the same
+YAML paths.
+
+## Logging
+
+`logging.Logging` configures the console logger that `multilog` writes to.
+
+| Field    | Env var      | Values                                                            | Default |
+| -------- | ------------ | ----------------------------------------------------------------- | ------- |
+| `Level`  | `LOG_LEVEL`  | `trace`, `debug`, `info`, `warn` (or `warning`), `error`, `fatal` | `trace` |
+| `Format` | `LOG_FORMAT` | `text`, `json`                                                    | `text`  |
+
+Names are case-insensitive. An unknown level or format returns an error that names `logging.level`
+or `logging.format`.
+
+The level is applied before any other configuration is read, so messages logged during loading
+already respect it. `Load` and `LoadWithBase` read the `logging` section from the service file. If
+there is no service file, `LoadWithBase` reads it from the base file.
+
+```yaml
+# config.yaml
+logging:
+  level: debug
+  format: json
+```
+
+Precedence, strongest first:
+
+1. `config.WithLogging(...)` passed to `Load` or `LoadWithBase`, or `.WithLogging(...)` on the
+   plugin builder.
+2. `LOG_LEVEL` and `LOG_FORMAT` environment variables.
+3. The `logging` section of the file.
+4. The default.
+
+```bash
+LOG_LEVEL=warn ./app
+```
 
 ```go
-func main() {
-  cfg := &Config{}
+cfg, err := config.Load[ServiceConfig](
+	"config.yaml",
+	config.WithLogging(logging.Logging{
+		Level:  "info",
+		Format: "json",
+	}),
+)
+```
 
-  err := config.LoadWithPlugins(
-    config.FromYAML(sources.YAMLOpts{Path: "config.yaml"}),
-    config.FromEnv(sources.EnvOpts{Prefix: "APP"}),
-  ).WithValidationStrategy(validation.StrategyAuto).Build(cfg)
-  if err != nil {
-    doSomethingWithTheError(err)
-  }
+Empty fields in an override are ignored, so `WithLogging(logging.Logging{Format: "json"})` changes
+only the format.
 
-  fmt.Printf("✅ Configuration loaded: %+v\n", cfg) // or cfg.Server.Environment, cfg.Database.Host, cfg.API.BaseURL, etc.
+## Loader API
+
+`LoadWithPlugins` accepts explicit sources and an optional logging override. Sources are added in
+the order given and each later source wins.
+
+```go
+cfg := &AppConfig{}
+
+err := config.LoadWithPlugins(
+	config.FromYAML(sources.YAMLOpts{
+		Paths:    []string{".", "..", "../..", "~/", "~/.config"},
+		Filename: "config.yaml",
+	}),
+	config.FromEnv(sources.EnvOpts{Prefix: "APP"}),
+).WithLogging(logging.Logging{
+		Level:  "debug",
+		Format: "text",
+	}).Build(cfg)
+if err != nil {
+	log.Fatalf("config: %v", err)
+}
+```
+
+`LoadWithPlugins` applies logging only when you call `.WithLogging`. It does not read the `logging`
+section of a file or `LOG_LEVEL`. Use `Load` or `LoadWithBase` for that.
+
+`YAMLOpts` takes either `Paths` plus `Filename` (searched in order) or a single `Path` used as-is.
+`EnvOpts.Prefix` is prepended to the environment variable names.
+
+## Validation tags
+
+Tags come from `github.com/mateothegreat/go-validation`. Separate multiple values with spaces:
+
+```go
+type ServerConfig struct {
+	Name        string `yaml:"name"        validate:"required,minlen=3,maxlen=50"`
+	Port        int    `yaml:"port"        validate:"min=1,max=65535"`
+	Environment string `yaml:"environment" validate:"oneof=dev staging prod"`
+	Version     string `yaml:"version"     validate:"required,regex=^v[0-9]+\\.[0-9]+\\.[0-9]+$"`
+	Debug       bool   `yaml:"debug"       required:"false"`
 }
 ```
 
 ## Examples
 
-See the [`examples/`](../examples) directory for complete working examples:
+See the [`examples/`](../examples) directory:
 
-- [`1-basic-validation/`](../examples/1-basic-validation) - Basic configuration loading and validation.
-- [`2-embedded-generation/`](../examples/2-embedded-generation) - Code generation with nested structs.
-- [`3-cli-usage/`](../examples/3-cli-usage) - Command-line integration.
-- [`4-ast-validation/`](../examples/4-ast-validation) - AST validation with custom error messages and validation groups.
-- [`5-optimized-validation/`](../examples/5-optimized-validation) - Optimized validation with bit-field error tracking.
-
-## Validation Strategies
-
-The library supports multiple validation approaches:
-
-- **Auto** - Automatically detects the best strategy
-- **Generated** - Uses pre-generated validation code (fastest)
-- **Reflection** - Runtime reflection-based validation
-- **Fast** - Type-specific optimized validation
-
-## Error Correlation
-
-Advanced error correlation provides contextual suggestions:
-
-```go
-if correlatedErr, ok := err.(*goconfig.CorrelatedError); ok {
-    fmt.Println("Error:", correlatedErr.Error())
-    fmt.Println("Suggestions:")
-    for _, suggestion := range correlatedErr.GetSuggestions() {
-        fmt.Printf("  - %s\n", suggestion)
-    }
-}
-```
+- [`0-simple/`](../examples/0-simple): plugin loader with YAML and environment sources, and logging
+  through `WithLogging`.
+- [`1-basic-validation/`](../examples/1-basic-validation): basic loading and validation.
+- [`2-embedded-generation/`](../examples/2-embedded-generation): nested structs.
+- [`3-cli-usage/`](../examples/3-cli-usage): command-line integration.
+- [`4-ast-validation/`](../examples/4-ast-validation): custom error messages and validation groups.
+- [`5-optimized-validation/`](../examples/5-optimized-validation): bit-field error tracking.
