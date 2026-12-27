@@ -108,17 +108,17 @@ var defaultSearchPaths = []string{".", "..", "../..", "~/", "~/.config"}
 
 // Option adjusts where Load and LoadWithBase look for config files. The zero configuration matches
 // the package defaults, so you only pass options for the parts of your layout that differ.
-type Option func(*settings)
+type Option func(*ConfigSettings)
 
-// settings holds the resolved file lookup rules for a single load.
-type settings struct {
+// ConfigSettings holds the resolved file lookup rules for a single load.
+type ConfigSettings struct {
 	searchPaths []string
 	filePattern string
 }
 
 // newSettings applies opts over the package defaults.
-func newSettings(opts []Option) settings {
-	resolved := settings{
+func newSettings(opts []Option) ConfigSettings {
+	resolved := ConfigSettings{
 		searchPaths: defaultSearchPaths,
 		filePattern: DefaultFilePattern,
 	}
@@ -141,7 +141,7 @@ func newSettings(opts []Option) settings {
 //
 //	cfg, err := goconfig.Load[ServiceConfig]("prod", goconfig.WithSearchPaths("/etc/myapp", "."))
 func WithSearchPaths(paths ...string) Option {
-	return func(s *settings) {
+	return func(s *ConfigSettings) {
 		if len(paths) > 0 {
 			s.searchPaths = append([]string(nil), paths...)
 		}
@@ -156,7 +156,7 @@ func WithSearchPaths(paths ...string) Option {
 //
 //	cfg, err := goconfig.Load[ServiceConfig]("prod", goconfig.WithFilePattern("config.{env}.yaml"))
 func WithFilePattern(pattern string) Option {
-	return func(s *settings) { s.filePattern = pattern }
+	return func(s *ConfigSettings) { s.filePattern = pattern }
 }
 
 // Load reads, overrides, and validates the configuration for an environment and returns it as T.
@@ -283,7 +283,7 @@ func LoadWithBase[B, T any](path string, opts ...Option) (*T, error) {
 // find resolves a file pattern for an environment and returns the first existing path, searching
 // the configured directories in order. It returns an empty string when the file does not exist
 // anywhere.
-func (s settings) find(filename string) string {
+func (s ConfigSettings) find(filename string) string {
 	for _, dir := range s.searchPaths {
 		path := filepath.Join(dir, filename)
 		if _, err := os.Stat(path); err == nil {
